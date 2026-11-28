@@ -61,6 +61,9 @@ static AUTO_ZIP: AtomicBool = AtomicBool::new(false);
 /// Tauri app handle is available, which is after [`init`].
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// Private directory for allowlisted, sanitized crash reports.
+static CRASH_REPORT_DIR: OnceLock<PathBuf> = OnceLock::new();
+
 /// Prefix for log file names: `fancy-mumble.<YYYY-MM-DD>.log`.
 const LOG_PREFIX: &str = "fancy-mumble";
 
@@ -194,6 +197,7 @@ fn terminal_enabled() -> bool {
 /// back to `info`); file logging starts disabled until
 /// [`set_file_logging`] is called.
 pub(crate) fn init() {
+    install_sanitized_panic_hook();
     let default_filter =
         with_noise_caps(&std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let filter = EnvFilter::try_new(&default_filter)
@@ -225,6 +229,226 @@ pub(crate) fn init() {
 pub(crate) fn set_log_dir(dir: PathBuf) {
     let _ = LOG_DIR.set(dir);
 }
+
+pub(crate) fn set_crash_report_dir(dir: PathBuf) {
+    let _ = CRASH_REPORT_DIR.set(dir);
+}
+
+/// Install a process-wide panic hook. The report deliberately records no panic
+/// message and never reads the normal log files: those can contain chat text,
+/// addresses, server details, filesystem paths or other user data.
+fn install_sanitized_panic_hook() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic_info| {
+        let location = panic_info.location().map(|location| {
+            (location.file().to_string(), location.line())
+        });
+        let thread_name = std::thread::current()
+            .name()
+            .map(str::to_string)
+            .unwrap_or_else(|| "unnamed".to_string());
+        let payload_kind = if panic_info.payload().is::<String>()
+            || panic_info.payload().is::<&'static str>()
+        {
+            "text"
+        } else {
+            "non-text"
+        };
+
+        let _ = std::panic::catch_unwind(|| {
+            write_sanitized_crash_report(location.as_deref(), &thread_name, payload_kind);
+        });
+
+        // Keep normal local panic diagnostics in the terminal. They are never
+        // copied into the sanitized crash-report file or uploaded by the app.
+        previous_hook(panic_info);
+    }));
+}
+
+fn safe_report_atom(value: &str, max_len: usize) -> String {
+    value
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
+        .take(max_len)
+        .collect()
+}
+
+fn sanitized_backtrace_frames(backtrace: &str) -> Vec<String> {
+    let mut frames = Vec::new();
+    for line in backtrace.lines().take(96) {
+        let Some((_, source)) = line.rsplit_once(" at ") else {
+            continue;
+        };
+        let mut parts = source.rsplitn(3, ':');
+        let Some(column) = parts.next() else {
+            continue;
+        };
+        let Some(line_number) = parts.next() else {
+            continue;
+        };
+        let Some(file_path) = parts.next() else {
+            continue;
+        };
+        if !column.chars().all(|c| c.is_ascii_digit())
+            || !line_number.chars().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let Some(file_name) = Path::new(file_path).file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !file_name.ends_with(".rs") {
+            continue;
+        }
+        let file_name = safe_report_atom(file_name, 96);
+        if !file_name.is_empty() {
+            frames.push(format!("{file_name}:{line_number}:{column}"));
+        }
+        if frames.len() >= 32 {
+            break;
+        }
+    }
+    frames.dedup();
+    frames
+}
+
+fn write_sanitized_crash_report(
+    location: Option<(&str, u32)>,
+    thread_name: &str,
+    payload_kind: &str,
+) {
+    use std::io::Write as _;
+
+    let Some(directory) = CRASH_REPORT_DIR.get() else {
+        return;
+    };
+    if std::fs::create_dir_all(directory).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).is_err() {
+            return;
+        }
+    }
+
+    let location = location.and_then(|(file, line)| {
+        let file_name = Path::new(file).file_name()?.to_str()?;
+        let file_name = safe_report_atom(file_name, 96);
+        (!file_name.is_empty()).then(|| format!("{file_name}:{line}"))
+    });
+    let backtrace = sanitized_backtrace_frames(
+        &std::backtrace::Backtrace::force_capture().to_string(),
+    );
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "architecture": std::env::consts::ARCH,
+        "thread": safe_report_atom(thread_name, 64),
+        "panic_payload": payload_kind,
+        "location": location,
+        "backtrace_frames": backtrace,
+    });
+    let Ok(bytes) = serde_json::to_vec_pretty(&report) else {
+        return;
+    };
+
+    let path = directory.join(format!("crash-{timestamp}.json"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(path) else {
+        return;
+    };
+    if file.write_all(&bytes).is_ok() {
+        let _ = file.sync_all();
+    }
+}
+
+/// Export only the sanitized crash reports, never the application's normal
+/// logs. The resulting JSON is bounded and suitable for attaching to a bug.
+pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
+    let directory = CRASH_REPORT_DIR
+        .get()
+        .ok_or_else(|| "crash report directory is not configured".to_string())?;
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(directory)
+        .map_err(|e| format!("read crash report directory: {e}"))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && matches!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some(name) if name.starts_with("crash-") && name.ends_with(".json")
+                )
+        })
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Err("No crash reports have been recorded".into());
+    }
+    if paths.len() > 25 {
+        paths.drain(..paths.len() - 25);
+    }
+
+    let mut reports = Vec::with_capacity(paths.len());
+    let mut total_bytes = 0usize;
+    for path in paths {
+        let metadata = std::fs::metadata(&path).map_err(|e| format!("read crash report metadata: {e}"))?;
+        if metadata.len() > 128 * 1024 {
+            continue;
+        }
+        total_bytes += metadata.len() as usize;
+        if total_bytes > 1024 * 1024 {
+            break;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("read crash report: {e}"))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "A saved crash report is malformed".to_string())?;
+        reports.push(value);
+    }
+    if reports.is_empty() {
+        return Err("No valid crash reports are available to export".into());
+    }
+
+    let archive = serde_json::json!({
+        "schema_version": 1,
+        "reports": reports,
+    });
+    let bytes = serde_json::to_vec_pretty(&archive)
+        .map_err(|e| format!("encode crash report export: {e}"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(dest).map_err(|e| format!("create crash report export: {e}"))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("write crash report export: {e}"))?;
+    file.sync_all().map_err(|e| format!("sync crash report export: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("secure crash report export: {e}"))?;
+    }
+    Ok(())
+}
+
 
 /// Return the log directory, creating it if it does not yet exist.
 ///
