@@ -64,6 +64,7 @@ tauri = { version = "2.10.1", features = [
     "protocol-asset",
     "tray-icon",
     "image-png",
+    "macos-private-api",
 ] }
 tauri-plugin-store = "2"
 tauri-plugin-opener = "2"
