@@ -1,6 +1,6 @@
 name: Signal bridge release
 
-# Publishes the AGPL signal-bridge library as a downloadable add-on.
+# Publishes the macOS AGPL signal-bridge library as a downloadable add-on.
 #
 # Installers do not bundle the bridge. The client downloads it on demand from
 # the release this workflow makes, pinned to the bridge version it was built
@@ -29,18 +29,8 @@ jobs:
       fail-fast: true
       matrix:
         target:
-          # 22.04 rather than latest: the .so is loaded into whatever glibc the
-          # user has, so it is built against an older one.
-          - name: Linux
-            os: ubuntu-22.04
-            lib: libsignal_bridge.so
-            asset: libsignal_bridge-linux-x86_64.so
-          - name: Windows
-            os: windows-latest
-            lib: signal_bridge.dll
-            asset: signal_bridge-windows-x86_64.dll
           - name: macOS
-            os: macos-14
+            os: macos-latest
             lib: libsignal_bridge.dylib
             asset: libsignal_bridge-macos-aarch64.dylib
 
@@ -65,12 +55,7 @@ jobs:
           shared-key: ${{ matrix.target.os }}-signal-bridge
           workspaces: crates/signal-bridge
 
-      - name: Install protoc (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-
-      - name: Install protoc (Windows, macOS)
-        if: runner.os != 'Linux'
+      - name: Install protoc (macOS)
         uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
