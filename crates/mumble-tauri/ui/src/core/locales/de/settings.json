@@ -179,7 +179,11 @@
     "persistDms": "DM-Verlauf speichern",
     "persistDmsHint": "Mit Freunden ausgetauschte Direktnachrichten werden auf diesem Gerät gespeichert und mit AES-GCM verschlüsselt. Deaktivieren, um DMs nur im Arbeitsspeicher zu behalten; vorhandener Verlauf wird beim Deaktivieren entfernt.",
     "disconnectWarning": "Trennung bestätigen",
-    "disconnectWarningHint": "Vor dem Trennen von einem Server um Bestätigung bitten."
+    "disconnectWarningHint": "Vor dem Trennen von einem Server um Bestätigung bitten.",
+    "exportCrashReportsBtn": "Bereinigte Absturzberichte exportieren",
+    "exportCrashReportsDone": "Bereinigter Absturzbericht exportiert.",
+    "exportCrashReportsError": "Export des Absturzberichts fehlgeschlagen: {{error}}",
+    "crashReportPrivacyHint": "Absturzberichte enthalten nur App-Version, Plattform, Quelldateinamen und Zeilennummern. Paniktext, Chat-Inhalte, IP-Adressen, Benutzerpfade, Token, Zertifikate und private Schlüssel werden ausgeschlossen."
   },
   "shortcuts": {
     "panelTitle": "Tastenkürzel",
