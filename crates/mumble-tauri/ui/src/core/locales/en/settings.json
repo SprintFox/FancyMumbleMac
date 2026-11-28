@@ -248,7 +248,12 @@
     "createNew": "Create new identity",
     "createPlaceholder": "Identity name...",
     "createBtn": "Create",
-    "importBtn": "Import identity..."
+    "importBtn": "Import identity...",
+    "importP12": "Import Mumble certificate (.p12/.pfx)…",
+    "exportP12": "Export Mumble certificate (.p12)",
+    "p12Password": "Password for this certificate",
+    "p12ExportPassword": "Set an export password (at least 8 characters)",
+    "fmidWarning": ".fmid backups contain an unencrypted private key. Use .p12 for password-protected transfers."
   },
   "notifications": {
     "panelTitle": "Notifications",
