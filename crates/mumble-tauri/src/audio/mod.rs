@@ -45,7 +45,18 @@ pub(crate) mod pipewire;
 #[cfg(not(target_os = "android"))]
 mod rodio_desktop;
 
+// The desktop broadcast playout path currently wires this registry only on
+// Windows/Linux. The macOS ScreenCaptureKit viewer uses its own audio output
+// path; keep the tested shared-buffer implementation available without
+// treating its platform-specific unused entry points as build failures.
 #[cfg(not(target_os = "android"))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(
+        dead_code,
+        reason = "macOS screen-share audio is not routed through the legacy desktop speaker registry."
+    )
+)]
 pub(crate) mod stream_audio;
 
 #[cfg(not(target_os = "android"))]
