@@ -373,6 +373,13 @@ fn write_sanitized_crash_report(
     let Ok(mut file) = options.open(path) else {
         return;
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).is_err() {
+            return;
+        }
+    }
     if file.write_all(&bytes).is_ok() {
         let _ = file.sync_all();
     }
@@ -438,6 +445,12 @@ pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
         options.mode(0o600);
     }
     let mut file = options.open(dest).map_err(|e| format!("create crash report export: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("secure crash report export: {e}"))?;
+    }
     file.write_all(&bytes)
         .map_err(|e| format!("write crash report export: {e}"))?;
     file.sync_all().map_err(|e| format!("sync crash report export: {e}"))?;
@@ -665,6 +678,15 @@ pub(crate) fn export_logs(dest: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_report_backtrace_keeps_only_source_file_names_and_lines() {
+        let frames = sanitized_backtrace_frames(
+            "0: app::panic at /Users/private-user/Projects/app/src/identity.rs:22:7\\n",
+        );
+        assert_eq!(frames, vec!["identity.rs:22:7"]);
+        assert!(!frames.join(" ").contains("private-user"));
+    }
 
     #[test]
     fn noise_caps_are_appended_to_a_bare_level() {
