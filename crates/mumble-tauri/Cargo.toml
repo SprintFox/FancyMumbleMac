@@ -225,6 +225,8 @@ mumble-protocol = { path = "../mumble-protocol", features = [
 # objc2-foundation gives us NSRect / NSSize; we send AppKit messages
 # through raw `AnyObject` pointers so objc2-app-kit is not needed.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Password-protected Mumble-compatible PKCS#12 identity import/export.
+openssl = { version = "0.10.82", features = ["vendored"] }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSGeometry"] }
 
