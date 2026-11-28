@@ -34,7 +34,7 @@ openh264-sys2 = "0.8"
 # decoder; most UVC cameras deliver MJPEG at 720p and above.
 nokhwa = { version = "0.10", features = ["input-native", "decoding"] }
 # WebRTC peer (ICE, DTLS, SRTP, RTP packetization).
-webrtc = "0.13"
+webrtc = "0.17.3"
 # Async runtime for the webrtc peer; the broadcaster owns a small dedicated
 # runtime so embedders (Tauri today, the Qt client later) need no ambient one.
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
