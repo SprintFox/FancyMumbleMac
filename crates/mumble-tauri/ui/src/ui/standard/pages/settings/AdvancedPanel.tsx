@@ -332,6 +332,7 @@ export function AdvancedPanel({
               {t("advanced.exportCrashReportsBtn")}
             </button>
           </div>
+          <p className={styles.fieldHint}>{t("advanced.crashReportPrivacyHint")}</p>
         </section>
       )}
 
