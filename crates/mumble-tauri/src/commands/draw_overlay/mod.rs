@@ -350,6 +350,7 @@ fn broadcast_source_placement() -> Option<OverlayPlacement> {
         h,
         "draw-overlay: pinned to the broadcast's capture source"
     );
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     let is_window = kind == fancy_screenshare::SourceKind::Window;
     Some(OverlayPlacement {
         x,
