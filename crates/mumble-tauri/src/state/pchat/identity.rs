@@ -33,6 +33,62 @@ fn pem_to_der(pem: &[u8]) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(body).ok()
 }
 
+/// Identity labels are directory names. Never let imported metadata or a link
+/// bundle turn one into a path outside the identities directory.
+fn valid_identity_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 64
+        && label != "."
+        && label != ".."
+        && label.trim() == label
+        && label.chars().all(|c| {
+            c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')
+        })
+}
+
+fn require_identity_label(label: &str) -> Result<(), String> {
+    if valid_identity_label(label) {
+        Ok(())
+    } else {
+        Err("Invalid identity name. Use up to 64 letters, numbers, spaces, dots, hyphens or underscores.".into())
+    }
+}
+
+/// Create an identity directory with owner-only permissions on Unix.
+fn create_private_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("Failed to create identity dir: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Failed to secure identity directory: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Write an identity file without exposing private keys through the process
+/// umask. Existing files are tightened as well as newly-created files.
+fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| format!("Failed to open identity file: {e}"))?;
+    file.write_all(data).map_err(|e| format!("Failed to write identity file: {e}"))?;
+    file.sync_all().map_err(|e| format!("Failed to sync identity file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Failed to secure identity file: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Encapsulates all filesystem operations for identity management.
 ///
 /// Wraps the application data directory and provides methods for
@@ -48,7 +104,7 @@ impl IdentityStore {
 
     /// Return the directory for a given identity label:
     /// `<app_data>/identities/<label>/`
-    pub fn identity_dir(&self, label: &str) -> PathBuf {
+    fn identity_dir(&self, label: &str) -> PathBuf {
         self.app_data_dir.join(IDENTITIES_DIR).join(label)
     }
 
@@ -101,6 +157,11 @@ impl IdentityStore {
             let Some(label) = name.strip_suffix(".cert.pem") else {
                 continue;
             };
+            if !valid_identity_label(label) {
+                warn!("skipping legacy identity with an unsafe label");
+                all_migrated = false;
+                continue;
+            }
             let new_dir = self.identity_dir(label);
             if new_dir.exists() {
                 continue;
@@ -151,6 +212,12 @@ impl IdentityStore {
         let old_key = legacy_certs.join(format!("{label}.key.pem"));
         let _copied = std::fs::copy(&old_cert, new_dir.join(TLS_CERT_FILE))?;
         let _copied = std::fs::copy(&old_key, new_dir.join(TLS_KEY_FILE))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(new_dir, std::fs::Permissions::from_mode(0o700))?;
+            std::fs::set_permissions(new_dir.join(TLS_KEY_FILE), std::fs::Permissions::from_mode(0o600))?;
+        }
 
         if let Some(seed) = global_seed {
             std::fs::write(new_dir.join(SEED_FILE), seed)?;
@@ -163,6 +230,7 @@ impl IdentityStore {
     /// Stored in `<app_data>/identities/<label>/pchat_seed.bin`.
     /// If the file does not exist, a new seed is generated from the OS CSPRNG.
     pub fn load_or_generate_seed(&self, label: &str) -> Result<[u8; 32], String> {
+        require_identity_label(label)?;
         let dir = self.identity_dir(label);
         let seed_path = dir.join(SEED_FILE);
 
@@ -183,8 +251,8 @@ impl IdentityStore {
         }
 
         let seed: [u8; 32] = rand::random();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create identity dir: {e}"))?;
-        std::fs::write(&seed_path, seed).map_err(|e| format!("Failed to write seed: {e}"))?;
+        create_private_dir(&dir)?;
+        write_private_file(&seed_path, &seed)?;
         info!(label, "generated new pchat identity seed");
         Ok(seed)
     }
@@ -192,21 +260,22 @@ impl IdentityStore {
     /// Generate a self-signed TLS client certificate for an identity label.
     /// Does nothing if the cert already exists.
     pub fn generate_cert(&self, label: &str) -> Result<(), String> {
+        require_identity_label(label)?;
         let dir = self.identity_dir(label);
         let cert_path = dir.join(TLS_CERT_FILE);
         if cert_path.exists() {
             return Ok(());
         }
 
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create identity dir: {e}"))?;
+        create_private_dir(&dir)?;
 
         let certified = rcgen::generate_simple_self_signed(vec![label.to_string()])
             .map_err(|e| e.to_string())?;
         let cert_pem = certified.cert.pem();
         let key_pem = certified.signing_key.serialize_pem();
 
-        std::fs::write(&cert_path, cert_pem).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join(TLS_KEY_FILE), key_pem).map_err(|e| e.to_string())?;
+        write_private_file(&cert_path, cert_pem.as_bytes())?;
+        write_private_file(&dir.join(TLS_KEY_FILE), key_pem.as_bytes())?;
 
         info!(label, "generated new TLS client certificate");
         Ok(())
@@ -215,6 +284,9 @@ impl IdentityStore {
     /// Load TLS client certificate PEM bytes for an identity label.
     /// Returns `(cert_pem, key_pem)` or `(None, None)` if not found.
     pub fn load_cert(&self, label: &str) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        if !valid_identity_label(label) {
+            return (None, None);
+        }
         let dir = self.identity_dir(label);
         let cert = std::fs::read(dir.join(TLS_CERT_FILE)).ok();
         let key = std::fs::read(dir.join(TLS_KEY_FILE)).ok();
@@ -227,6 +299,7 @@ impl IdentityStore {
     /// public key is the raw uncompressed point, so the UI can verify it with
     /// `WebCrypto` and bind a document to the signer's real identity.
     pub fn sign_payload(&self, label: &str, payload: &[u8]) -> Result<(String, String), String> {
+        require_identity_label(label)?;
         use base64::Engine as _;
 
         let (_, key) = self.load_cert(label);
@@ -258,7 +331,8 @@ impl IdentityStore {
         let mut labels = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
-                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                if valid_identity_label(&entry.file_name().to_string_lossy())
+                    && entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
                     && entry.path().join(TLS_CERT_FILE).exists()
                 {
                     labels.push(entry.file_name().to_string_lossy().to_string());
@@ -271,6 +345,7 @@ impl IdentityStore {
 
     /// Delete an identity (TLS cert + pchat seed).
     pub fn delete(&self, label: &str) -> Result<(), String> {
+        require_identity_label(label)?;
         let dir = self.identity_dir(label);
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -287,6 +362,7 @@ impl IdentityStore {
         &self,
         label: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+        require_identity_label(label)?;
         use serde_json::{Map, Value};
 
         let dir = self.identity_dir(label);
@@ -326,6 +402,130 @@ impl IdentityStore {
         Ok(())
     }
 
+    /// Import a standard Mumble PKCS#12 identity. The archive's private key
+    /// stays in memory and is written only as an owner-readable PKCS#8 PEM.
+    #[cfg(target_os = "macos")]
+    pub fn import_pkcs12(&self, src: &Path, password: &str) -> Result<String, String> {
+        use openssl::pkcs12::Pkcs12;
+        use openssl::provider::Provider;
+        use openssl::x509::X509;
+        use openssl::nid::Nid;
+
+        if password.as_bytes().contains(&0) || password.len() > 4096 {
+            return Err("The PKCS#12 password contains an unsupported character or is too long".into());
+        }
+        let metadata = std::fs::metadata(src).map_err(|e| format!("Cannot read PKCS#12 file: {e}"))?;
+        if metadata.len() == 0 || metadata.len() > 4 * 1024 * 1024 {
+            return Err("PKCS#12 file is empty or larger than 4 MiB".into());
+        }
+        let der = std::fs::read(src).map_err(|e| format!("Cannot read PKCS#12 file: {e}"))?;
+
+        // Some certificates exported by older Mumble/OpenSSL releases use
+        // RC2-based PKCS#12 encryption. OpenSSL 3 puts RC2 in the legacy
+        // provider; load it only for this import operation.
+        let _legacy_provider = Provider::try_load(None, "legacy", true).ok();
+        let archive = Pkcs12::from_der(&der)
+            .map_err(|_| "Invalid PKCS#12 file or unsupported certificate archive".to_string())?;
+        let parsed = archive.parse2(password)
+            .map_err(|_| "Could not unlock this identity. Check the PKCS#12 password and try again.".to_string())?;
+        let private_key = parsed.pkey.ok_or("PKCS#12 file does not contain a private key")?;
+        let certificate = parsed.cert.ok_or("PKCS#12 file does not contain a certificate")?;
+        certificate.check_private_key(&private_key)
+            .map_err(|_| "The certificate and private key in this PKCS#12 file do not match".to_string())?;
+
+        let subject_label = certificate.subject_name()
+            .entries_by_nid(Nid::COMMONNAME)
+            .find_map(|entry| entry.data().as_utf8().ok().map(|value| value.to_string()))
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "Imported Mumble Identity".to_string());
+        let safe_base = subject_label.trim();
+        let safe_base: String = safe_base.chars()
+            .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' })
+            .take(64)
+            .collect();
+        let safe_base = safe_base.trim();
+        let safe_base = if valid_identity_label(safe_base) { safe_base } else { "Imported Mumble Identity" };
+        let mut label = safe_base.to_string();
+        let mut suffix = 2usize;
+        while self.identity_dir(&label).exists() {
+            let tail = format!(" ({suffix})");
+            let keep = 64usize.saturating_sub(tail.len());
+            label = format!("{}{}", safe_base.chars().take(keep).collect::<String>().trim_end(), tail);
+            suffix += 1;
+        }
+
+        let mut certificate_pem = certificate.to_pem().map_err(|_| "Could not encode the certificate".to_string())?;
+        if let Some(chain) = parsed.ca {
+            for ca_cert in chain.iter() {
+                certificate_pem.extend_from_slice(
+                    &ca_cert.to_pem().map_err(|_| "Could not encode the certificate chain".to_string())?
+                );
+            }
+        }
+        let key_pem = private_key.private_key_to_pem_pkcs8()
+            .map_err(|_| "Could not encode the private key".to_string())?;
+
+        let dir = self.identity_dir(&label);
+        create_private_dir(&dir)?;
+        let result = (|| {
+            write_private_file(&dir.join(TLS_CERT_FILE), &certificate_pem)?;
+            write_private_file(&dir.join(TLS_KEY_FILE), &key_pem)?;
+            Ok::<(), String>(())
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(error);
+        }
+        info!(label, "imported Mumble PKCS#12 identity");
+        Ok(label)
+    }
+
+    /// Export a stored TLS identity as a password-protected Mumble-compatible
+    /// PKCS#12 archive. The caller must provide a non-empty password.
+    #[cfg(target_os = "macos")]
+    pub fn export_pkcs12(&self, label: &str, dest: &Path, password: &str) -> Result<(), String> {
+        use openssl::pkcs12::Pkcs12;
+        use openssl::pkey::PKey;
+        use openssl::stack::Stack;
+        use openssl::x509::X509;
+
+        require_identity_label(label)?;
+        if password.len() < 8 || password.len() > 4096 || password.as_bytes().contains(&0) {
+            return Err("Choose a PKCS#12 password between 8 and 4096 bytes without NUL characters".into());
+        }
+        let dir = self.identity_dir(label);
+        let cert_pem = std::fs::read(dir.join(TLS_CERT_FILE))
+            .map_err(|e| format!("Failed to read certificate: {e}"))?;
+        let key_pem = std::fs::read(dir.join(TLS_KEY_FILE))
+            .map_err(|e| format!("Failed to read private key: {e}"))?;
+        let mut certificates = X509::stack_from_pem(&cert_pem)
+            .map_err(|_| "Stored TLS certificate is not valid PEM".to_string())?;
+        if certificates.is_empty() {
+            return Err("Stored identity contains no certificate".into());
+        }
+        let certificate = certificates.remove(0);
+        let private_key = PKey::private_key_from_pem(&key_pem)
+            .map_err(|_| "Stored TLS private key is not valid PEM".to_string())?;
+        certificate.check_private_key(&private_key)
+            .map_err(|_| "The stored certificate and private key do not match".to_string())?;
+
+        let mut builder = Pkcs12::builder();
+        builder.name(label).pkey(&private_key).cert(&certificate);
+        if !certificates.is_empty() {
+            let mut chain = Stack::new().map_err(|_| "Could not allocate certificate chain".to_string())?;
+            for ca_cert in certificates {
+                chain.push(ca_cert).map_err(|_| "Could not add certificate chain".to_string())?;
+            }
+            builder.ca(chain);
+        }
+        let archive = builder.build2(password)
+            .map_err(|_| "Could not create password-protected PKCS#12 archive".to_string())?;
+        let der = archive.to_der().map_err(|_| "Could not encode PKCS#12 archive".to_string())?;
+        write_private_file(dest, &der)?;
+        info!(label, "exported Mumble PKCS#12 identity");
+        Ok(())
+    }
+
     /// Import an identity from a JSON bundle at `src`.
     /// Returns the label embedded in the bundle.
     pub fn import(&self, src: &Path) -> Result<String, String> {
@@ -341,6 +541,7 @@ impl IdentityStore {
             .and_then(Value::as_str)
             .ok_or("Missing _label in identity file")?
             .to_string();
+        require_identity_label(&label)?;
         self.import_bundle(&bundle, &label)?;
         info!(label, ?src, "imported identity");
         Ok(label)
@@ -358,20 +559,30 @@ impl IdentityStore {
     ) -> Result<(), String> {
         use serde_json::Value;
 
-        let dir = self.identity_dir(label);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create identity dir: {e}"))?;
-
-        for name in [TLS_CERT_FILE, TLS_KEY_FILE] {
-            if let Some(text) = bundle.get(name).and_then(Value::as_str) {
-                std::fs::write(dir.join(name), text)
-                    .map_err(|e| format!("Failed to write {name}: {e}"))?;
-            }
+        require_identity_label(label)?;
+        let cert = bundle.get(TLS_CERT_FILE).and_then(Value::as_str)
+            .ok_or("Identity bundle is missing its TLS certificate")?;
+        let key = bundle.get(TLS_KEY_FILE).and_then(Value::as_str)
+            .ok_or("Identity bundle is missing its TLS private key")?;
+        if !cert.contains("-----BEGIN CERTIFICATE-----")
+            || !(key.contains("-----BEGIN PRIVATE KEY-----")
+                || key.contains("-----BEGIN RSA PRIVATE KEY-----")
+                || key.contains("-----BEGIN EC PRIVATE KEY-----"))
+        {
+            return Err("Identity bundle contains an invalid PEM certificate or private key".into());
         }
+
+        let dir = self.identity_dir(label);
+        create_private_dir(&dir)?;
+        write_private_file(&dir.join(TLS_CERT_FILE), cert.as_bytes())?;
+        write_private_file(&dir.join(TLS_KEY_FILE), key.as_bytes())?;
 
         if let Some(hex_str) = bundle.get(SEED_FILE).and_then(Value::as_str) {
             let data = hex_decode(hex_str).ok_or("Invalid hex for seed")?;
-            std::fs::write(dir.join(SEED_FILE), data)
-                .map_err(|e| format!("Failed to write seed: {e}"))?;
+            if data.len() != 32 {
+                return Err("Identity seed must contain exactly 32 bytes".into());
+            }
+            write_private_file(&dir.join(SEED_FILE), &data)?;
         }
         Ok(())
     }
