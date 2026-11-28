@@ -406,14 +406,18 @@ impl IdentityStore {
     /// stays in memory and is written only as an owner-readable PKCS#8 PEM.
     #[cfg(target_os = "macos")]
     pub fn import_pkcs12(&self, src: &Path, password: &str) -> Result<String, String> {
+        use openssl::nid::Nid;
         use openssl::pkcs12::Pkcs12;
         use openssl::provider::Provider;
-        use openssl::nid::Nid;
 
         if password.as_bytes().contains(&0) || password.len() > 4096 {
-            return Err("The PKCS#12 password contains an unsupported character or is too long".into());
+            return Err(
+                "The PKCS#12 password contains an unsupported character or is too long".into(),
+            );
         }
-        let metadata = std::fs::metadata(src).map_err(|e| format!("Cannot read PKCS#12 file: {e}"))?;
+
+        let metadata = std::fs::metadata(src)
+            .map_err(|e| format!("Cannot read PKCS#12 file: {e}"))?;
         if metadata.len() == 0 || metadata.len() > 4 * 1024 * 1024 {
             return Err("PKCS#12 file is empty or larger than 4 MiB".into());
         }
@@ -425,43 +429,69 @@ impl IdentityStore {
         let _legacy_provider = Provider::try_load(None, "legacy", true).ok();
         let archive = Pkcs12::from_der(&der)
             .map_err(|_| "Invalid PKCS#12 file or unsupported certificate archive".to_string())?;
-        let parsed = archive.parse2(password)
-            .map_err(|_| "Could not unlock this identity. Check the PKCS#12 password and try again.".to_string())?;
-        let private_key = parsed.pkey.ok_or("PKCS#12 file does not contain a private key")?;
-        let certificate = parsed.cert.ok_or("PKCS#12 file does not contain a certificate")?;
-        certificate.check_private_key(&private_key)
-            .map_err(|_| "The certificate and private key in this PKCS#12 file do not match".to_string())?;
+        let parsed = archive.parse2(password).map_err(|_| {
+            "Could not unlock this identity. Check the PKCS#12 password and try again.".to_string()
+        })?;
+        let private_key = parsed
+            .pkey
+            .ok_or("PKCS#12 file does not contain a private key")?;
+        let certificate = parsed
+            .cert
+            .ok_or("PKCS#12 file does not contain a certificate")?;
+        certificate
+            .check_private_key(&private_key)
+            .map_err(|_| {
+                "The certificate and private key in this PKCS#12 file do not match".to_string()
+            })?;
 
-        let subject_label = certificate.subject_name()
+        let subject_label = certificate
+            .subject_name()
             .entries_by_nid(Nid::COMMONNAME)
             .find_map(|entry| entry.data().as_utf8().ok().map(|value| value.to_string()))
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "Imported Mumble Identity".to_string());
-        let safe_base = subject_label.trim();
-        let safe_base: String = safe_base.chars()
-            .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' })
+        let safe_base: String = subject_label
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .take(64)
             .collect();
         let safe_base = safe_base.trim();
-        let safe_base = if valid_identity_label(safe_base) { safe_base } else { "Imported Mumble Identity" };
+        let safe_base = if valid_identity_label(safe_base) {
+            safe_base
+        } else {
+            "Imported Mumble Identity"
+        };
         let mut label = safe_base.to_string();
         let mut suffix = 2usize;
         while self.identity_dir(&label).exists() {
             let tail = format!(" ({suffix})");
             let keep = 64usize.saturating_sub(tail.len());
-            label = format!("{}{}", safe_base.chars().take(keep).collect::<String>().trim_end(), tail);
+            let stem: String = safe_base.chars().take(keep).collect();
+            label = format!("{}{}", stem.trim_end(), tail);
             suffix += 1;
         }
 
-        let mut certificate_pem = certificate.to_pem().map_err(|_| "Could not encode the certificate".to_string())?;
+        let mut certificate_pem = certificate
+            .to_pem()
+            .map_err(|_| "Could not encode the certificate".to_string())?;
         if let Some(chain) = parsed.ca {
             for ca_cert in chain.iter() {
                 certificate_pem.extend_from_slice(
-                    &ca_cert.to_pem().map_err(|_| "Could not encode the certificate chain".to_string())?
+                    &ca_cert
+                        .to_pem()
+                        .map_err(|_| "Could not encode the certificate chain".to_string())?,
                 );
             }
         }
-        let key_pem = private_key.private_key_to_pem_pkcs8()
+        let key_pem = private_key
+            .private_key_to_pem_pkcs8()
             .map_err(|_| "Could not encode the private key".to_string())?;
 
         let dir = self.identity_dir(&label);
@@ -475,6 +505,7 @@ impl IdentityStore {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(error);
         }
+
         info!(label, "imported Mumble PKCS#12 identity");
         Ok(label)
     }
@@ -490,8 +521,12 @@ impl IdentityStore {
 
         require_identity_label(label)?;
         if password.len() < 8 || password.len() > 4096 || password.as_bytes().contains(&0) {
-            return Err("Choose a PKCS#12 password between 8 and 4096 bytes without NUL characters".into());
+            return Err(
+                "Choose a PKCS#12 password between 8 and 4096 bytes without NUL characters"
+                    .into(),
+            );
         }
+
         let dir = self.identity_dir(label);
         let cert_pem = std::fs::read(dir.join(TLS_CERT_FILE))
             .map_err(|e| format!("Failed to read certificate: {e}"))?;
@@ -502,24 +537,33 @@ impl IdentityStore {
         if certificates.is_empty() {
             return Err("Stored identity contains no certificate".into());
         }
+
         let certificate = certificates.remove(0);
         let private_key = PKey::private_key_from_pem(&key_pem)
             .map_err(|_| "Stored TLS private key is not valid PEM".to_string())?;
-        certificate.check_private_key(&private_key)
+        certificate
+            .check_private_key(&private_key)
             .map_err(|_| "The stored certificate and private key do not match".to_string())?;
 
         let mut builder = Pkcs12::builder();
         builder.name(label).pkey(&private_key).cert(&certificate);
         if !certificates.is_empty() {
-            let mut chain = Stack::new().map_err(|_| "Could not allocate certificate chain".to_string())?;
+            let mut chain: Stack<X509> =
+                Stack::new().map_err(|_| "Could not allocate certificate chain".to_string())?;
             for ca_cert in certificates {
-                chain.push(ca_cert).map_err(|_| "Could not add certificate chain".to_string())?;
+                chain
+                    .push(ca_cert)
+                    .map_err(|_| "Could not add certificate chain".to_string())?;
             }
             builder.ca(chain);
         }
-        let archive = builder.build2(password)
-            .map_err(|_| "Could not create password-protected PKCS#12 archive".to_string())?;
-        let der = archive.to_der().map_err(|_| "Could not encode PKCS#12 archive".to_string())?;
+
+        let archive = builder.build2(password).map_err(|_| {
+            "Could not create password-protected PKCS#12 archive".to_string()
+        })?;
+        let der = archive
+            .to_der()
+            .map_err(|_| "Could not encode PKCS#12 archive".to_string())?;
         write_private_file(dest, &der)?;
         info!(label, "exported Mumble PKCS#12 identity");
         Ok(())
