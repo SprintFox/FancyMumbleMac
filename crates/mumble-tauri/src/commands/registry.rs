@@ -52,6 +52,8 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         super::certificates::delete_certificate,
         super::certificates::export_certificate,
         super::certificates::import_certificate,
+        super::certificates::import_mumble_certificate,
+        super::certificates::export_mumble_certificate,
         super::certificates::sign_document,
         // -- channels --------------------------------------------------
         super::channels::get_channels,
