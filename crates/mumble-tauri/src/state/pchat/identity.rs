@@ -232,6 +232,7 @@ impl IdentityStore {
     pub fn load_or_generate_seed(&self, label: &str) -> Result<[u8; 32], String> {
         require_identity_label(label)?;
         let dir = self.identity_dir(label);
+        create_private_dir(&dir)?;
         let seed_path = dir.join(SEED_FILE);
 
         if seed_path.exists() {
@@ -615,17 +616,32 @@ impl IdentityStore {
             return Err("Identity bundle contains an invalid PEM certificate or private key".into());
         }
 
-        let dir = self.identity_dir(label);
-        create_private_dir(&dir)?;
-        write_private_file(&dir.join(TLS_CERT_FILE), cert.as_bytes())?;
-        write_private_file(&dir.join(TLS_KEY_FILE), key.as_bytes())?;
-
-        if let Some(hex_str) = bundle.get(SEED_FILE).and_then(Value::as_str) {
+        let seed_data = if let Some(hex_str) = bundle.get(SEED_FILE).and_then(Value::as_str) {
             let data = hex_decode(hex_str).ok_or("Invalid hex for seed")?;
             if data.len() != 32 {
                 return Err("Identity seed must contain exactly 32 bytes".into());
             }
-            write_private_file(&dir.join(SEED_FILE), &data)?;
+            Some(data)
+        } else {
+            None
+        };
+
+        let dir = self.identity_dir(label);
+        if dir.exists() {
+            return Err("An identity with this name already exists".into());
+        }
+        create_private_dir(&dir)?;
+        let result = (|| {
+            write_private_file(&dir.join(TLS_CERT_FILE), cert.as_bytes())?;
+            write_private_file(&dir.join(TLS_KEY_FILE), key.as_bytes())?;
+            if let Some(seed) = seed_data.as_deref() {
+                write_private_file(&dir.join(SEED_FILE), seed)?;
+            }
+            Ok::<(), String>(())
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(error);
         }
         Ok(())
     }
