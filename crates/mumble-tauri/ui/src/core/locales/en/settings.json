@@ -179,7 +179,11 @@
     "dangerConfirmBtn": "Yes, reset everything",
     "dangerResetBtn": "Reset all data",
     "disconnectWarning": "Disconnect confirmation",
-    "disconnectWarningHint": "Ask for confirmation before disconnecting from a server."
+    "disconnectWarningHint": "Ask for confirmation before disconnecting from a server.",
+    "exportCrashReportsBtn": "Export sanitized crash reports",
+    "exportCrashReportsDone": "Sanitized crash report exported.",
+    "exportCrashReportsError": "Crash report export failed: {{error}}",
+    "crashReportPrivacyHint": "Crash reports contain app version, platform, source file names and line numbers only. Panic text, chat content, IP addresses, user paths, tokens, certificates and private keys are excluded."
   },
   "shortcuts": {
     "panelTitle": "Shortcuts",
@@ -248,7 +252,12 @@
     "createNew": "Create new identity",
     "createPlaceholder": "Identity name...",
     "createBtn": "Create",
-    "importBtn": "Import identity..."
+    "importBtn": "Import identity...",
+    "importP12": "Import Mumble certificate (.p12/.pfx)…",
+    "exportP12": "Export Mumble certificate (.p12)",
+    "p12Password": "Password for this certificate",
+    "p12ExportPassword": "Set an export password (at least 8 characters)",
+    "fmidWarning": ".fmid backups contain an unencrypted private key. Use .p12 for password-protected transfers."
   },
   "notifications": {
     "panelTitle": "Notifications",

@@ -146,6 +146,26 @@ export function AdvancedPanel({
     }
   };
 
+  const handleExportCrashReports = async () => {
+    setLogBusy(true);
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dest = await save({
+        defaultPath: "fancy-mumble-crash-reports.json",
+        filters: [{ name: "Sanitized crash report", extensions: ["json"] }],
+      });
+      if (!dest) return;
+      await invoke("export_crash_reports", { destPath: dest });
+      const { message } = await import("@tauri-apps/plugin-dialog");
+      await message(t("advanced.exportCrashReportsDone"), { kind: "info" });
+    } catch (e) {
+      const { message } = await import("@tauri-apps/plugin-dialog");
+      await message(t("advanced.exportCrashReportsError", { error: String(e) }), { kind: "error" });
+    } finally {
+      setLogBusy(false);
+    }
+  };
+
   const handleViewLogs = async () => {
     try {
       const dir = await invoke<string>("get_log_directory");
@@ -303,7 +323,16 @@ export function AdvancedPanel({
             >
               {t("advanced.exportLogsBtn")}
             </button>
+            <button
+              type="button"
+              className={styles.ghostBtn}
+              disabled={logBusy}
+              onClick={() => void handleExportCrashReports()}
+            >
+              {t("advanced.exportCrashReportsBtn")}
+            </button>
           </div>
+          <p className={styles.fieldHint}>{t("advanced.crashReportPrivacyHint")}</p>
         </section>
       )}
 

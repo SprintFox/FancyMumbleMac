@@ -58,6 +58,14 @@ fn set_env_if_unset(key: &str, value: &str) {
 /// Wire the managed `AppState` to the running app: record the app handle, open
 /// the offload store, and hydrate persisted preferences.
 pub(crate) fn init_app_state(app: &mut tauri::App) {
+    match app.path().app_log_dir() {
+        Ok(dir) => {
+            crate::logging::set_log_dir(dir.clone());
+            crate::logging::set_crash_report_dir(dir.join("crash-reports"));
+        }
+        Err(error) => tracing::warn!("could not resolve app log directory: {error}"),
+    }
+
     let state = app.state::<AppState>();
     state.set_app_handle(app.handle().clone());
     if let Err(e) = state.init_offload_store() {

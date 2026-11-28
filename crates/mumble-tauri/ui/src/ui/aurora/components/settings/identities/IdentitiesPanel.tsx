@@ -25,6 +25,10 @@ export default function IdentitiesPanel({ onEditProfile }: IdentitiesPanelProps)
   const { labels, error, setError, refresh } = useIdentities();
   const connectedCertLabel = useAppStore((state) => state.connectedCertLabel);
   const [newLabel, setNewLabel] = useState("");
+  const [p12ImportPath, setP12ImportPath] = useState<string | null>(null);
+  const [p12ImportPassword, setP12ImportPassword] = useState("");
+  const [p12Export, setP12Export] = useState<{ label: string; path: string } | null>(null);
+  const [p12ExportPassword, setP12ExportPassword] = useState("");
 
   const run = (work: Promise<unknown>, after?: () => void) => {
     setError(null);
@@ -60,6 +64,67 @@ export default function IdentitiesPanel({ onEditProfile }: IdentitiesPanelProps)
       .catch((reason) => setError(String(reason)));
   };
 
+  const importMumbleIdentity = async () => {
+    setError(null);
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Mumble identity (PKCS#12)", extensions: ["p12", "pfx"] }],
+      });
+      if (selected) {
+        setP12ImportPath(selected);
+        setP12ImportPassword("");
+      }
+    } catch (reason) {
+      setError(String(reason));
+    }
+  };
+
+  const confirmImportMumbleIdentity = () => {
+    if (!p12ImportPath) return;
+    setError(null);
+    void invoke("import_mumble_certificate", {
+      srcPath: p12ImportPath,
+      password: p12ImportPassword,
+    })
+      .then(() => {
+        setP12ImportPath(null);
+        setP12ImportPassword("");
+        refresh();
+      })
+      .catch((reason) => setError(String(reason)));
+  };
+
+  const exportMumbleIdentity = (label: string) => {
+    setError(null);
+    void save({
+      defaultPath: label + ".p12",
+      filters: [{ name: "Mumble identity (PKCS#12)", extensions: ["p12", "pfx"] }],
+    })
+      .then((destPath) => {
+        if (destPath) {
+          setP12Export({ label, path: destPath });
+          setP12ExportPassword("");
+        }
+      })
+      .catch((reason) => setError(String(reason)));
+  };
+
+  const confirmExportMumbleIdentity = () => {
+    if (!p12Export) return;
+    setError(null);
+    void invoke("export_mumble_certificate", {
+      label: p12Export.label,
+      destPath: p12Export.path,
+      password: p12ExportPassword,
+    })
+      .then(() => {
+        setP12Export(null);
+        setP12ExportPassword("");
+      })
+      .catch((reason) => setError(String(reason)));
+  };
+
   return (
     <>
       <p className={styles.intro}>
@@ -78,6 +143,7 @@ export default function IdentitiesPanel({ onEditProfile }: IdentitiesPanelProps)
             label={label}
             connected={label === connectedCertLabel}
             onExport={exportIdentity}
+            onExportP12={exportMumbleIdentity}
             onDelete={remove}
             onEditProfile={onEditProfile}
           />
@@ -100,8 +166,38 @@ export default function IdentitiesPanel({ onEditProfile }: IdentitiesPanelProps)
       </div>
 
       <div className={styles.footer}>
-        <Button onClick={importIdentity}>Import from file…</Button>
+        <p className={styles.intro}>The .fmid backup contains an unencrypted private key. Use Mumble .p12 for a password-protected transfer.</p>
+        <Button onClick={importIdentity}>Import Fancy Mumble .fmid…</Button>
+        <Button onClick={importMumbleIdentity}>Import Mumble .p12 / .pfx…</Button>
       </div>
+      {p12ImportPath && (
+        <div className={styles.createRow}>
+          <label htmlFor="aurora-p12-import-password">PKCS#12 password</label>
+          <input
+            id="aurora-p12-import-password"
+            type="password"
+            autoComplete="new-password"
+            value={p12ImportPassword}
+            onChange={(event) => setP12ImportPassword(event.target.value)}
+          />
+          <Button onClick={confirmImportMumbleIdentity}>Import</Button>
+          <Button onClick={() => setP12ImportPath(null)}>Cancel</Button>
+        </div>
+      )}
+      {p12Export && (
+        <div className={styles.createRow}>
+          <label htmlFor="aurora-p12-export-password">Password for .p12 export (8+ characters)</label>
+          <input
+            id="aurora-p12-export-password"
+            type="password"
+            autoComplete="new-password"
+            value={p12ExportPassword}
+            onChange={(event) => setP12ExportPassword(event.target.value)}
+          />
+          <Button onClick={confirmExportMumbleIdentity} disabled={p12ExportPassword.length < 8}>Export</Button>
+          <Button onClick={() => setP12Export(null)}>Cancel</Button>
+        </div>
+      )}
     </>
   );
 }

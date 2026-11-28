@@ -108,6 +108,12 @@ pub(crate) fn export_logs(dest_path: String) -> Result<(), String> {
     logging::export_logs(std::path::Path::new(&dest_path))
 }
 
+/// Export only sanitized crash reports, separate from ordinary logs.
+#[tauri::command]
+pub(crate) fn export_crash_reports(dest_path: String) -> Result<(), String> {
+    logging::export_crash_reports(std::path::Path::new(&dest_path))
+}
+
 /// Reset all app data to factory defaults (preferences, saved servers,
 /// identities).
 ///

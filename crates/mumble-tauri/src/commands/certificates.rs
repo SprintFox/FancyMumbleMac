@@ -59,6 +59,59 @@ pub(crate) async fn import_certificate(
     state::pchat::IdentityStore::new(data_dir).import(std::path::Path::new(&src_path))
 }
 
+/// Import a standard password-protected Mumble PKCS#12 identity (.p12/.pfx).
+/// File parsing and key conversion run on the blocking pool.
+#[tauri::command]
+pub(crate) async fn import_mumble_certificate(
+    app: tauri::AppHandle,
+    src_path: String,
+    password: String,
+) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let data_dir = crate::e2e_data_dir(&app)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            state::pchat::IdentityStore::new(data_dir)
+                .import_pkcs12(std::path::Path::new(&src_path), &password)
+        })
+        .await
+        .map_err(|e| format!("Identity import task failed: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, src_path, password);
+        Err("PKCS#12 identity import is available in the macOS build only".into())
+    }
+}
+
+/// Export an identity as a password-protected Mumble PKCS#12 archive (.p12).
+#[tauri::command]
+pub(crate) async fn export_mumble_certificate(
+    app: tauri::AppHandle,
+    label: String,
+    dest_path: String,
+    password: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let data_dir = crate::e2e_data_dir(&app)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            state::pchat::IdentityStore::new(data_dir).export_pkcs12(
+                &label,
+                std::path::Path::new(&dest_path),
+                &password,
+            )
+        })
+        .await
+        .map_err(|e| format!("Identity export task failed: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, label, dest_path, password);
+        Err("PKCS#12 identity export is available in the macOS build only".into())
+    }
+}
+
 /// Detached signature produced with an identity's real Mumble client key.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

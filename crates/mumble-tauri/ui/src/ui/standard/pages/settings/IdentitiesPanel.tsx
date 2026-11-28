@@ -26,6 +26,10 @@ export function IdentitiesPanel({
   const [newLabel, setNewLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [p12ImportPath, setP12ImportPath] = useState<string | null>(null);
+  const [p12ImportPassword, setP12ImportPassword] = useState("");
+  const [p12Export, setP12Export] = useState<{ label: string; path: string } | null>(null);
+  const [p12ExportPassword, setP12ExportPassword] = useState("");
   const { t } = useTranslation(["settings", "common"]);
 
   const handleCreate = useCallback(async () => {
@@ -85,6 +89,53 @@ export function IdentitiesPanel({
     }
   }, [onRefresh]);
 
+  const handleImportP12 = useCallback(async () => {
+    if (!p12ImportPath) return;
+    setError(null);
+    try {
+      await invoke("import_mumble_certificate", {
+        srcPath: p12ImportPath,
+        password: p12ImportPassword,
+      });
+      setP12ImportPath(null);
+      setP12ImportPassword("");
+      onRefresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [p12ImportPath, p12ImportPassword, onRefresh]);
+
+  const beginExportP12 = useCallback(async (label: string) => {
+    setError(null);
+    try {
+      const destPath = await save({
+        defaultPath: `${label}.p12`,
+        filters: [{ name: "Mumble identity (PKCS#12)", extensions: ["p12", "pfx"] }],
+      });
+      if (!destPath) return;
+      setP12Export({ label, path: destPath });
+      setP12ExportPassword("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const handleExportP12 = useCallback(async () => {
+    if (!p12Export) return;
+    setError(null);
+    try {
+      await invoke("export_mumble_certificate", {
+        label: p12Export.label,
+        destPath: p12Export.path,
+        password: p12ExportPassword,
+      });
+      setP12Export(null);
+      setP12ExportPassword("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [p12Export, p12ExportPassword]);
+
   return (
     <>
       <h2 className={styles.panelTitle}>{t("identities.panelTitle")}</h2>
@@ -124,6 +175,9 @@ export function IdentitiesPanel({
                   )}
                   <button type="button" className={styles.ghostBtn} onClick={() => handleExport(label)}>
                     {t("identities.export")}
+                  </button>
+                  <button type="button" className={styles.ghostBtn} onClick={() => beginExportP12(label)}>
+                    {t("identities.exportP12")}
                   </button>
 
                   {confirmDelete === label ? (
@@ -182,9 +236,69 @@ export function IdentitiesPanel({
       </section>
 
       <section className={styles.section}>
+        <p className={styles.fieldHint}>{t("identities.fmidWarning")}</p>
         <button type="button" className={styles.ghostBtn} onClick={handleImport}>
           {t("identities.importBtn")}
         </button>
+        <button
+          type="button"
+          className={styles.ghostBtn}
+          onClick={async () => {
+            setError(null);
+            try {
+              const selected = await open({
+                multiple: false,
+                filters: [{ name: "Mumble identity (PKCS#12)", extensions: ["p12", "pfx"] }],
+              });
+              if (selected) {
+                setP12ImportPath(selected);
+                setP12ImportPassword("");
+              }
+            } catch (e) {
+              setError(String(e));
+            }
+          }}
+        >
+          {t("identities.importP12")}
+        </button>
+        {p12ImportPath && (
+          <div className={panelStyles.identityCreateRow}>
+            <label htmlFor="mumble-p12-import-password">{t("identities.p12Password")}</label>
+            <input
+              id="mumble-p12-import-password"
+              type="password"
+              autoComplete="new-password"
+              className={styles.input}
+              value={p12ImportPassword}
+              onChange={(e) => setP12ImportPassword(e.target.value)}
+            />
+            <button type="button" className={styles.ghostBtn} onClick={handleImportP12}>
+              {t("identities.importP12")}
+            </button>
+            <button type="button" className={styles.ghostBtn} onClick={() => setP12ImportPath(null)}>
+              {t("common:actions.cancel")}
+            </button>
+          </div>
+        )}
+        {p12Export && (
+          <div className={panelStyles.identityCreateRow}>
+            <label htmlFor="mumble-p12-export-password">{t("identities.p12ExportPassword")}</label>
+            <input
+              id="mumble-p12-export-password"
+              type="password"
+              autoComplete="new-password"
+              className={styles.input}
+              value={p12ExportPassword}
+              onChange={(e) => setP12ExportPassword(e.target.value)}
+            />
+            <button type="button" className={styles.ghostBtn} onClick={handleExportP12} disabled={p12ExportPassword.length < 8}>
+              {t("identities.exportP12")}
+            </button>
+            <button type="button" className={styles.ghostBtn} onClick={() => setP12Export(null)}>
+              {t("common:actions.cancel")}
+            </button>
+          </div>
+        )}
       </section>
     </>
   );
