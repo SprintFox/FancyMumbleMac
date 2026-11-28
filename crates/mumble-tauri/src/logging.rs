@@ -314,7 +314,7 @@ pub(crate) fn set_file_logging(enabled: bool) -> Result<(), String> {
 
 /// Path of today's log file inside `dir`.
 fn current_log_path(dir: &Path) -> PathBuf {
-    let date = chrono::Local::now().format("%Y-%m-%d");
+    let date = jiff::Zoned::now().strftime("%Y-%m-%d");
     dir.join(format!("{LOG_PREFIX}.{date}.log"))
 }
 

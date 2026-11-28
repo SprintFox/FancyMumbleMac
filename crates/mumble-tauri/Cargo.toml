@@ -116,7 +116,7 @@ tauri-plugin-notification = "2.3.3"
 tauri-plugin-dialog = "2"
 tauri-plugin-deep-link = "2"
 hound = "3.5"
-chrono = "0.4"
+jiff = "0.2"
 mp4 = "0.14"
 openh264 = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

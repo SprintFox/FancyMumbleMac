@@ -45,10 +45,10 @@ pub enum RecordingFormat {
 /// - `{user}`     - own username
 /// - `{channel}`  - current channel name
 pub fn expand_filename_template(template: &str, host: &str, user: &str, channel: &str) -> String {
-    let now = chrono::Local::now();
-    let date = now.format("%Y-%m-%d").to_string();
-    let time = now.format("%H-%M-%S").to_string();
-    let datetime = now.format("%Y-%m-%d_%H-%M-%S").to_string();
+    let now = jiff::Zoned::now();
+    let date = now.strftime("%Y-%m-%d").to_string();
+    let time = now.strftime("%H-%M-%S").to_string();
+    let datetime = now.strftime("%Y-%m-%d_%H-%M-%S").to_string();
 
     template
         .replace("{date}", &date)
