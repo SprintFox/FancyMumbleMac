@@ -339,9 +339,8 @@ fn write_sanitized_crash_report(
         let file_name = safe_report_atom(file_name, 96);
         (!file_name.is_empty()).then(|| format!("{file_name}:{line}"))
     });
-    let backtrace = sanitized_backtrace_frames(
-        &std::backtrace::Backtrace::force_capture().to_string(),
-    );
+    let backtrace =
+        sanitized_backtrace_frames(&std::backtrace::Backtrace::force_capture().to_string());
 
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -370,13 +369,13 @@ fn write_sanitized_crash_report(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let Ok(mut file) = options.open(path) else {
+    let Ok(mut file) = options.open(&path) else {
         return;
     };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).is_err() {
+        if std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).is_err() {
             return;
         }
     }
@@ -388,6 +387,8 @@ fn write_sanitized_crash_report(
 /// Export only the sanitized crash reports, never the application's normal
 /// logs. The resulting JSON is bounded and suitable for attaching to a bug.
 pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+
     let directory = CRASH_REPORT_DIR
         .get()
         .ok_or_else(|| "crash report directory is not configured".to_string())?;
@@ -414,7 +415,8 @@ pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
     let mut reports = Vec::with_capacity(paths.len());
     let mut total_bytes = 0usize;
     for path in paths {
-        let metadata = std::fs::metadata(&path).map_err(|e| format!("read crash report metadata: {e}"))?;
+        let metadata = std::fs::metadata(&path)
+            .map_err(|e| format!("read crash report metadata: {e}"))?;
         if metadata.len() > 128 * 1024 {
             continue;
         }
@@ -444,7 +446,9 @@ pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(dest).map_err(|e| format!("create crash report export: {e}"))?;
+    let mut file = options
+        .open(dest)
+        .map_err(|e| format!("create crash report export: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -453,13 +457,8 @@ pub(crate) fn export_crash_reports(dest: &Path) -> Result<(), String> {
     }
     file.write_all(&bytes)
         .map_err(|e| format!("write crash report export: {e}"))?;
-    file.sync_all().map_err(|e| format!("sync crash report export: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("secure crash report export: {e}"))?;
-    }
+    file.sync_all()
+        .map_err(|e| format!("sync crash report export: {e}"))?;
     Ok(())
 }
 
