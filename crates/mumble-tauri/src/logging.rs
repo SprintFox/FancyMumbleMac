@@ -342,13 +342,14 @@ fn sanitize_crash_report(value: &serde_json::Value) -> Option<serde_json::Value>
         .get("location")
         .and_then(serde_json::Value::as_str)
         .and_then(|location| {
-            let (file_name, line_number) = location.rsplit_once(':')?;
+            let (file_path, line_number) = location.rsplit_once(':')?;
             if !line_number
                 .chars()
                 .all(|character| character.is_ascii_digit())
             {
                 return None;
             }
+            let file_name = Path::new(file_path).file_name()?.to_str()?;
             let file_name = safe_report_atom(file_name, 96);
             file_name.ends_with(".rs").then(|| format!("{file_name}:{line_number}"))
         });
