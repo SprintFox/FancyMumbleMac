@@ -104,7 +104,7 @@ impl IdentityStore {
 
     /// Return the directory for a given identity label:
     /// `<app_data>/identities/<label>/`
-    fn identity_dir(&self, label: &str) -> PathBuf {
+    pub fn identity_dir(&self, label: &str) -> PathBuf {
         self.app_data_dir.join(IDENTITIES_DIR).join(label)
     }
 
@@ -397,7 +397,7 @@ impl IdentityStore {
         let bundle = self.export_bundle(label)?;
         let json = serde_json::to_string_pretty(&serde_json::Value::Object(bundle))
             .map_err(|e| format!("Serialisation error: {e}"))?;
-        std::fs::write(dest, json).map_err(|e| format!("Failed to write export file: {e}"))?;
+        write_private_file(dest, json.as_bytes())?;
         info!(label, ?dest, "exported identity");
         Ok(())
     }
@@ -408,7 +408,6 @@ impl IdentityStore {
     pub fn import_pkcs12(&self, src: &Path, password: &str) -> Result<String, String> {
         use openssl::pkcs12::Pkcs12;
         use openssl::provider::Provider;
-        use openssl::x509::X509;
         use openssl::nid::Nid;
 
         if password.as_bytes().contains(&0) || password.len() > 4096 {
@@ -481,7 +480,7 @@ impl IdentityStore {
     }
 
     /// Export a stored TLS identity as a password-protected Mumble-compatible
-    /// PKCS#12 archive. The caller must provide a non-empty password.
+    /// PKCS#12 archive. The caller must provide a password of at least eight characters.
     #[cfg(target_os = "macos")]
     pub fn export_pkcs12(&self, label: &str, dest: &Path, password: &str) -> Result<(), String> {
         use openssl::pkcs12::Pkcs12;
@@ -659,6 +658,16 @@ mod tests {
 
         assert!(store.identity_dir("alice").join(TLS_KEY_FILE).exists());
         assert!(dir.path().join(LEGACY_CERTS_DIR).exists());
+    }
+
+    #[test]
+    fn identity_labels_cannot_escape_the_identity_directory() {
+        for invalid in ["", ".", "..", "../outside", "one/two", "one\\\\two", " trailing", "trailing ", "x\\n"] {
+            assert!(!valid_identity_label(invalid), "unexpectedly accepted {invalid:?}");
+        }
+        for valid in ["Gaming", "Work 2", "Mumble_EU", "Friend-1", "Личный"] {
+            assert!(valid_identity_label(valid), "unexpectedly rejected {valid:?}");
+        }
     }
 
     #[test]
