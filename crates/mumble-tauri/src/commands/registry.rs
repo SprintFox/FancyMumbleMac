@@ -325,6 +325,7 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         super::system::set_auto_zip_logs,
         super::system::get_log_directory,
         super::system::export_logs,
+        super::system::export_crash_reports,
         super::system::set_notifications_enabled,
         super::system::show_desktop_notification,
         super::system::set_disable_dual_path,
