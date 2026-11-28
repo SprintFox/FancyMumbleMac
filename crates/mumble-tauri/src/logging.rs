@@ -256,7 +256,8 @@ fn install_sanitized_panic_hook() {
         };
 
         let _ = std::panic::catch_unwind(|| {
-            write_sanitized_crash_report(location.as_deref(), &thread_name, payload_kind);
+            let location = location.as_ref().map(|(file, line)| (file.as_str(), *line));
+            write_sanitized_crash_report(location, &thread_name, payload_kind);
         });
 
         // Keep normal local panic diagnostics in the terminal. They are never
