@@ -714,6 +714,85 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mumble_pkcs12_round_trip_preserves_rsa_identity() {
+        use openssl::asn1::Asn1Time;
+        use openssl::bn::BigNum;
+        use openssl::hash::MessageDigest;
+        use openssl::nid::Nid;
+        use openssl::pkcs12::Pkcs12;
+        use openssl::pkey::PKey;
+        use openssl::rsa::Rsa;
+        use openssl::x509::{X509, X509NameBuilder};
+
+        let temp = tempfile::tempdir().unwrap();
+        let private_key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name_builder = X509NameBuilder::new().unwrap();
+        name_builder
+            .append_entry_by_nid(Nid::COMMONNAME, "Mumble P12 Test")
+            .unwrap();
+        let name = name_builder.build();
+
+        let mut certificate_builder = X509::builder().unwrap();
+        certificate_builder.set_version(2).unwrap();
+        let serial = BigNum::from_u32(1)
+            .unwrap()
+            .to_asn1_integer()
+            .unwrap();
+        certificate_builder.set_serial_number(&serial).unwrap();
+        certificate_builder.set_subject_name(&name).unwrap();
+        certificate_builder.set_issuer_name(&name).unwrap();
+        certificate_builder.set_pubkey(&private_key).unwrap();
+        let not_before = Asn1Time::days_from_now(0).unwrap();
+        let not_after = Asn1Time::days_from_now(365).unwrap();
+        certificate_builder.set_not_before(&not_before).unwrap();
+        certificate_builder.set_not_after(&not_after).unwrap();
+        certificate_builder
+            .sign(&private_key, MessageDigest::sha256())
+            .unwrap();
+        let certificate = certificate_builder.build();
+
+        let mut builder = Pkcs12::builder();
+        builder
+            .name("Mumble P12 Test")
+            .pkey(&private_key)
+            .cert(&certificate);
+        let archive = builder.build2("import-pass-123").unwrap();
+        let input_path = temp.path().join("mumble-input.p12");
+        std::fs::write(&input_path, archive.to_der().unwrap()).unwrap();
+
+        let store = IdentityStore::new(temp.path().to_path_buf());
+        let label = store
+            .import_pkcs12(&input_path, "import-pass-123")
+            .unwrap();
+        assert_eq!(label, "Mumble P12 Test");
+
+        let output_path = temp.path().join("mumble-output.p12");
+        store
+            .export_pkcs12(&label, &output_path, "export-pass-123")
+            .unwrap();
+        let exported = std::fs::read(output_path).unwrap();
+        let parsed = Pkcs12::from_der(&exported)
+            .unwrap()
+            .parse2("export-pass-123")
+            .unwrap();
+        let exported_key = parsed.pkey.unwrap();
+        let exported_cert = parsed.cert.unwrap();
+        exported_cert.check_private_key(&exported_key).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let key_mode = std::fs::metadata(store.identity_dir(&label).join(TLS_KEY_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(key_mode, 0o600);
+        }
+    }
+
     #[test]
     fn migrating_twice_is_a_no_op() {
         let dir = legacy_layout(&["alice"]);
