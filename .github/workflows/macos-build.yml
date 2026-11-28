@@ -95,8 +95,9 @@ jobs:
             macOS build from the SprintFox fork, based on upstream FancyMumble v0.4.0-beta.208.
 
             Includes the fork's macOS main-thread window/capture fixes.
-            This build is unsigned and not notarized by Apple.
+            Requires macOS 13.0 or later. This build is unsigned and not notarized by Apple.
           prerelease: true
           make_latest: false
           files: target/release/bundle/dmg/*.dmg
           fail_on_unmatched_files: true
+          overwrite_files: true
