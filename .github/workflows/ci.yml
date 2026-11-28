@@ -50,7 +50,7 @@ jobs:
           set -euo pipefail
           TAURI=$(jq -r '.version' crates/mumble-tauri/tauri.conf.json)
           UI=$(jq -r '.version' crates/mumble-tauri/ui/package.json)
-          PROTOCOL=$(grep -m1 -E '^version[[:space:]]*=' crates/mumble-protocol/Cargo.toml | sed -E 's/.*"(.+)".*/\\1/')
+          PROTOCOL=$(grep -m1 -E '^version[[:space:]]*=' crates/mumble-protocol/Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
           test "$TAURI" = "$UI" && test "$TAURI" = "$PROTOCOL" || {
             echo "::error::Version mismatch between Tauri, UI and mumble-protocol."
             exit 1
