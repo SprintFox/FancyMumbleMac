@@ -6,6 +6,7 @@ export interface IdentityRowProps {
   label: string;
   connected: boolean;
   onExport: (label: string) => void;
+  onExportP12: (label: string) => void;
   onDelete: (label: string) => void;
   onEditProfile: (label: string) => void;
 }
@@ -21,6 +22,7 @@ export default function IdentityRow({
   label,
   connected,
   onExport,
+  onExportP12,
   onDelete,
   onEditProfile,
 }: IdentityRowProps) {
@@ -37,7 +39,10 @@ export default function IdentityRow({
           Edit profile
         </Button>
         <Button variant="bare" onClick={() => onExport(label)}>
-          Export
+          Export .fmid
+        </Button>
+        <Button variant="bare" onClick={() => onExportP12(label)}>
+          Export Mumble .p12
         </Button>
         {confirming ? (
           <>
